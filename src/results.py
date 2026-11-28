@@ -34,6 +34,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         f"Preprocessing: encoder={config['preprocessing']['encoder']}  "
         f"scaler={config['preprocessing']['scaler']}  "
         f"numeric imputer={config['preprocessing'].get('imputation', {}).get('numeric_strategy', 'median')}\n"
+        f"Anomaly score: {(config.get('anomaly') or {}).get('method', 'none')}\n"
         f"Engineered features: {config['preprocessing'].get('engineered_features', [])}\n"
         f"CV: {cv['n_splits']} stratified folds  shuffle={cv.get('shuffle', True)}  "
         f"random_state={cv.get('random_state')}\n"

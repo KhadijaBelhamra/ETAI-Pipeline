@@ -17,6 +17,7 @@ go on.
 .
 ├── main.py                # entry point: train, evaluate and save the model
 ├── predict.py             # entry point: predict a new CSV with the saved model (week 10)
+├── anomaly_check.py        # do the most unusual people reoffend more? (week 11)
 ├── run_experiments.py      # runs a week's set of experiments and prints the scoreboard
 ├── config.yaml             # all tunable settings live here (COMPAS)
 ├── config_adult.yaml       # same, for the Adult income data (week 9)
@@ -53,6 +54,7 @@ This table is updated after each practical class, so you can always see what cha
 | 8 | **XGBoost + feature selection:** `xgboost` (`XGBClassifier`) registered in `src/model.py` with an Optuna search space in the YAML (no `scale_pos_weight`, it would add false positives). New `VoteSelector` step between preprocessing and model, switched with `feature_selection.enabled`: random forest, gradient boosting and an L1 logistic regression vote, features with at least `min_votes` votes are kept; fitted on training rows only, `min_votes` tuned with the model. | **XGBoost, F0.5 (accuracy), nested CV:** untuned 0.642 (0.675), tuned 0.645 (0.677), tuned + feature selection 0.647 (0.679, kept 5 of 16 features). Tuning and selection each add about +0.003, but paired tests give p = 0.69 and 0.71 and the gaps are smaller than the fold std (~0.015), so neither is a real gain. Selection does match the full model with a third of the features (age, priors_count, log_priors, priors_per_adult_year, age_cat). False positive rate African-American / Caucasian: 0.30 / 0.18 untuned, 0.30 / 0.15 tuned, 0.28 / 0.15 with selection, so fairness barely moves (COMPAS: 0.45 / 0.23). Other models, selection with min_votes=2 and no tuning, vs their untuned score: GB 0.639 (0.643), AdaBoost 0.637 (0.639), LR 0.637 (0.644), RF 0.595 (0.599), all slightly lower, within noise. |
 | 9 | **Beyond COMPAS (option A, Adult income):** the pipeline now also runs on a second dataset, the Adult income data, with its own `config_adult.yaml` (`python main.py config_adult.yaml`). Plain `python main.py` still runs COMPAS and gives the same numbers as before (checked against the week 8 run). I fixed the parts of the code that only worked for COMPAS, and added `src/predict.py`, which predicts the 2,000 new people in `adult_new.csv`. | XGBoost with fixed parameters reaches all three targets on Adult: ROC-AUC 0.912, accuracy 0.863, F1 0.681 (gradient boosting with defaults is very close: 0.912 / 0.861 / 0.675). Tuning did not help either model, and tuned gradient boosting misses the accuracy target by 0.001. Feature selection keeps 8 of the 36 features and drops all 25 anonymous `v` columns. More in "Beyond COMPAS" below. |
 | 10 | **Missing values:** the numeric imputer is now a setting, `preprocessing.imputation.numeric_strategy` in the YAML (`median`, `mean`, `knn`, `iterative` = MICE, `random_forest` = missForest). The numeric columns are scaled first and then imputed, so KNN compares columns on one scale. All of them learn from the features only, never from the target.<br><br>**Saving and predicting:** `main.py` saves the final fitted pipeline to `models/model.joblib`, and the new `predict.py` loads it and predicts a CSV from the terminal (one row per input row). | On COMPAS no imputer is significantly better than the median (best: iterative, F0.5 0.647 vs 0.642, p = 0.42), so I keep `median`. `predict.py` writes 20 predictions for `compas_new_people.csv`. Details in "Missing values" and "Predicting new data" below. |
+| 11 | **Outliers:** new `AnomalyScore` step in `src/preprocessing.py`, placed right after the preprocessor in the Pipeline (before feature selection and the model). It fits an Isolation Forest or a LOF (`novelty=True`) on each fold's training rows and appends one column, `anomaly_score`, so it also scores new people in `predict.py`. Switched with the new `anomaly` section in the YAML (`method`: `none`, `isolation_forest`, `lof`); the method is recorded in the runs table and the report. | The anomaly score does not help on COMPAS: F0.5 0.641 (Isolation Forest, p = 0.92) and 0.639 (LOF, p = 0.51) vs 0.642 without it, within the fold noise, even though the top 5% most unusual people reoffend more (75% vs 44% with Isolation Forest): the model already has that information. So `anomaly.method` stays `none`. Details in "Outliers" below. |
 
 ## Environment setup
 
@@ -192,6 +194,26 @@ The imputer is chosen in the YAML (`preprocessing.imputation.numeric_strategy`).
 None of the imputers is significantly different from the median: the biggest gap (iterative, +0.005) is smaller than the fold-to-fold std (about 0.017) and its p-value is 0.42. So I keep `median`: it is the simplest, the fastest, and the fancier imputers give no measurable gain here, probably because the gaps are small (at most about 6% of rows, in `priors_count`) and the model barely depends on the exact filled value.
 
 Changing the order to "scale, then impute" did not change the median baseline (same scores to three decimals), so the earlier runs stay comparable. In the scoreboard, runs from before this week show `median_old` in the `imputer` column.
+
+## Outliers
+
+An invalid value (age 150) is already turned into a gap by the cleaning. An extreme value (38 priors) is real, so it stays. An anomalous person is someone whose combination of values is rare, even if each value is normal on its own. This week I added an `AnomalyScore` step that gives the model one extra column saying how unusual each person is. The detector is fitted on each fold's training rows only, so it sits inside the Pipeline and also scores new people in `predict.py`. Isolation Forest finds people who are far from everyone else, and LOF finds people in a sparser spot than their neighbours. LOF uses `n_neighbors: 20` because it has to be larger than the biggest group of identical people (14 in COMPAS), otherwise the scores explode.
+
+**My guess, written before running anything.** I thought the score would not help much, because age and the number of priors are already in the model and they are what makes someone unusual. I also did not expect the outliers to be the people who reoffend, since they are probably just people with a long record.
+
+**Results** (XGBoost with fixed parameters, no tuning, same folds, corrected paired test against `none`):
+
+| Anomaly score | F0.5 (mean ± std) | ROC-AUC | Difference vs `none` | p-value |
+|---|---|---|---|---|
+| `none` (baseline) | 0.642 ± 0.017 | 0.723 | | |
+| `isolation_forest` | 0.641 ± 0.013 | 0.722 | -0.001 | 0.92 |
+| `lof` | 0.639 ± 0.019 | 0.719 | -0.003 | 0.51 |
+
+The score did not help. Both detectors are a bit below the baseline, but the gaps are much smaller than the fold-to-fold std (about 0.017), so it is really no change.
+
+I was only half right about the guess. The second part was wrong: the 289 most unusual people (top 5%) according to Isolation Forest reoffend 75.1% of the time, against 43.5% for everyone else (45.1% overall). With LOF the gap is small (51.7% vs 44.7%). So the outliers do reoffend more, but the model gains nothing from knowing it. Isolation Forest flags people with many juvenile records and many priors, and the model already has those columns, so the score only repeats what it knows. This check fits the detector on all development rows, so it only describes the data and is not a model score.
+
+I keep `anomaly.method: "none"`.
 
 ## Predicting new data
 

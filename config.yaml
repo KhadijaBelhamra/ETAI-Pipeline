@@ -95,6 +95,12 @@ preprocessing:
     max_iter: 10                                    # iterative, random_forest
     n_estimators: 50                                # random_forest (trees per column)
 
+# Anomaly score (week 11): one extra feature, how unusual each person is, learned on each fold's training rows.
+anomaly:
+  method: "lof"            # none | isolation_forest | lof
+  n_neighbors: 20           # lof: must be larger than the largest group of identical rows
+  random_state: 42          # isolation_forest
+
 # Model: "dummy" | "logistic_regression" | "naive_bayes" | "decision_tree" | "random_forest"
 #        | "oblique_random_forest" | "adaboost" | "gradient_boosting" | "hist_gradient_boosting" | "xgboost"
 # To switch, replace the active block with one of the examples below.
